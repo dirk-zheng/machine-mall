@@ -1,12 +1,19 @@
-import { Navigate, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Navigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useAuthModal } from '../context/AuthModalContext';
 import { Loader2 } from 'lucide-react';
+
+function SignInRequired() {
+  const { openAuthModal } = useAuthModal();
+  useEffect(() => { openAuthModal('login'); }, [openAuthModal]);
+  return <div className="min-h-screen bg-slate-50 px-5 pt-40 text-center"><h1 className="font-heading text-3xl font-bold text-slate-900">Sign in required</h1><p className="mx-auto mt-3 max-w-lg text-slate-600">Sign in to access your private Vendora workspace.</p><button type="button" onClick={() => openAuthModal('login')} className="mt-6 rounded-full bg-primary px-6 py-3 font-semibold text-white">Open sign in</button></div>;
+}
 
 // 需要登录才能访问的组件
 //渲染:渲染RequireAuth组件或页面内容
 export function RequireAuth({ children }) {
   const { user, loading } = useAuth();
-  const location = useLocation();
 
   if (loading) {
     return (
@@ -20,8 +27,7 @@ export function RequireAuth({ children }) {
   }
 
   if (!user) {
-    // 未登录，重定向到登录页，并记录当前路径
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <SignInRequired />;
   }
 
   return children;
@@ -31,7 +37,6 @@ export function RequireAuth({ children }) {
 //渲染:渲染RequireAdmin组件或页面内容
 export function RequireAdmin({ children }) {
   const { user, loading } = useAuth();
-  const location = useLocation();
 
   if (loading) {
     return (
@@ -45,7 +50,7 @@ export function RequireAdmin({ children }) {
   }
 
   if (!user) {
-    return <Navigate to="/login" state={{ from: location }} replace />;
+    return <SignInRequired />;
   }
 
   if (user.role !== 'admin') {
@@ -58,12 +63,11 @@ export function RequireAdmin({ children }) {
 
 export function RequireStaff({ children }) {
   const { user, loading } = useAuth();
-  const location = useLocation();
 
   if (loading) {
     return <div className="min-h-screen flex items-center justify-center bg-slate-50"><Loader2 size={48} className="text-primary animate-spin" /></div>;
   }
-  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (!user) return <SignInRequired />;
   if (!['seller', 'salesperson', 'admin'].includes(user.role)) return <Navigate to="/" replace />;
   return children;
 }

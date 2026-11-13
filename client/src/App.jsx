@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { AuthModalProvider, useAuthModal } from './context/AuthModalContext';
 import { StoreProvider } from './context/StoreContext';
 import { QuoteModalProvider, useQuoteModal } from './context/QuoteModalContext';
 import Header from './components/Header';
@@ -10,7 +11,6 @@ import Products from './pages/Products';
 import About from './pages/About';
 import QuoteRequest from './pages/QuoteRequest';
 import Admin from './pages/Admin';
-import Login from './pages/Login';
 import NewsBlog from './pages/NewsBlog';
 import FAQ from './pages/FAQ';
 import ProductDetail from './pages/ProductDetail';
@@ -32,6 +32,18 @@ import { getPrivacyPreferences, PRIVACY_EVENT } from './privacy';
 import { PrivacyPolicy, TermsOfUse, PrivacyChoices, PrivacyRequest } from './pages/LegalPages';
 
 let lastTrackedPage = '';
+
+function LegacyLoginRoute() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { openAuthModal } = useAuthModal();
+  useEffect(() => {
+    const mode = new URLSearchParams(location.search).get('mode');
+    openAuthModal(mode === 'register' ? 'register' : 'login');
+    navigate('/', { replace: true });
+  }, [location.search, navigate, openAuthModal]);
+  return null;
+}
 
 function BehaviorTracker() {
   const location = useLocation();
@@ -71,6 +83,7 @@ function QuoteLinkInterceptor({ children }) {
 export function AppContent({ initialProducts = [], initialFaqs = [], initialArticles = [] }) {
   return (
     <AuthProvider>
+      <AuthModalProvider>
       <QuoteModalProvider>
         <StoreProvider initialProducts={initialProducts}>
           <QuoteLinkInterceptor>
@@ -91,7 +104,7 @@ export function AppContent({ initialProducts = [], initialFaqs = [], initialArti
                 <Route path="/services/:slug" element={<ServicePage />} />
                 <Route path="/faq" element={<FAQ initialFaqs={initialFaqs} />} />
                 <Route path="/contact" element={<Contact />} />
-                <Route path="/login" element={<Login />} />
+                <Route path="/login" element={<LegacyLoginRoute />} />
                 <Route path="/privacy" element={<PrivacyPolicy />} />
                 <Route path="/terms" element={<TermsOfUse />} />
                 <Route path="/privacy-choices" element={<PrivacyChoices />} />
@@ -130,6 +143,7 @@ export function AppContent({ initialProducts = [], initialFaqs = [], initialArti
           </QuoteLinkInterceptor>
         </StoreProvider>
       </QuoteModalProvider>
+      </AuthModalProvider>
     </AuthProvider>
   );
 }

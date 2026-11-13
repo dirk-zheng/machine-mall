@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Check, ClipboardPlus, CreditCard, FileCheck2, FlaskConical, PackageCheck, Palette, Settings2, Wifi } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import { useAuth } from '../context/AuthContext';
+import { useAuthModal } from '../context/AuthModalContext';
 import { categoryNames } from '../data/products';
 import { productSlug } from '../data/seoContent';
 
@@ -10,6 +11,7 @@ export default function ProductDetail(){
   const {slug}=useParams();
   const {state,addToRfqAssortment}=useStore();
   const {user}=useAuth();
+  const {openAuthModal}=useAuthModal();
   const [added,setAdded]=useState(false);
   const [error,setError]=useState('');
   const [activeIndex,setActiveIndex]=useState(0);
@@ -48,7 +50,7 @@ export default function ProductDetail(){
           <div><span className="text-xs uppercase tracking-wider text-[#677386]">Temperature</span><strong className="mt-1 block">{p.solubility||'Configuration dependent'}</strong></div>
           <div><span className="text-xs uppercase tracking-wider text-[#677386]">Dimensions · MOQ</span><strong className="mt-1 block">{p.sizes} · {p.moq}</strong></div>
         </div>
-        <div className="mt-7 grid gap-3 sm:grid-cols-2"><Link to={`/contact?product=${encodeURIComponent(p.name)}`} className="flex items-center justify-center rounded-full bg-[#111827] px-5 py-4 font-semibold text-white hover:bg-[#087da8]">Request deployment quote</Link>{user?<button onClick={add} disabled={added} className="flex items-center justify-center gap-2 rounded-full border border-[#111827]/20 px-5 py-4 font-semibold disabled:bg-cyan-50 disabled:text-[#075f85]"><ClipboardPlus size={18}/>{added?'Added to quote list':'Add to quote list'}</button>:<Link to="/login" state={{from:{pathname:`/products/${slug}`}}} className="flex items-center justify-center gap-2 rounded-full border border-[#111827]/20 px-5 py-4 font-semibold"><ClipboardPlus size={18}/> Sign in to build a quote list</Link>}</div>
+        <div className="mt-7 grid gap-3 sm:grid-cols-2"><Link to={`/contact?product=${encodeURIComponent(p.name)}`} className="flex items-center justify-center rounded-full bg-[#111827] px-5 py-4 font-semibold text-white hover:bg-[#087da8]">Request deployment quote</Link>{user?<button onClick={add} disabled={added} className="flex items-center justify-center gap-2 rounded-full border border-[#111827]/20 px-5 py-4 font-semibold disabled:bg-cyan-50 disabled:text-[#075f85]"><ClipboardPlus size={18}/>{added?'Added to quote list':'Add to quote list'}</button>:<button type="button" onClick={()=>openAuthModal('login')} className="flex items-center justify-center gap-2 rounded-full border border-[#111827]/20 px-5 py-4 font-semibold"><ClipboardPlus size={18}/> Sign in to build a quote list</button>}</div>
         {error&&<p className="mt-3 text-sm text-red-600">{error}</p>}
         <div className="mt-9"><h2 className="font-heading text-2xl font-bold">Machine highlights</h2><ul className="mt-4 space-y-3">{(p.specs||[]).map(s=><li key={s} className="flex gap-3 text-[#5b687a]"><Check className="mt-1 shrink-0 text-[#087da8]" size={16}/>{s}</li>)}</ul>{p.applications&&<div className="mt-6 rounded-2xl bg-[#e8f1f5] p-5 text-sm leading-6"><strong className="mb-1 block text-[#111827]">Location fit & configuration</strong>{p.applications}</div>}</div>
         <div className="mt-7 grid gap-3 border-y border-[#111827]/10 py-6 sm:grid-cols-3"><span className="flex items-center gap-2 text-xs"><FileCheck2 size={17}/> Site survey</span><span className="flex items-center gap-2 text-xs"><FlaskConical size={17}/> Payment setup</span><span className="flex items-center gap-2 text-xs"><PackageCheck size={17}/> Delivery & installation</span></div>
