@@ -26,6 +26,8 @@ import AdminArticles from './pages/AdminArticles';
 import AdminFaqs from './pages/AdminFaqs';
 import SupportInbox from './pages/SupportInbox';
 import AdminPrivacyRequests from './pages/AdminPrivacyRequests';
+import AdminQuotes from './pages/AdminQuotes';
+import MyQuotes from './pages/MyQuotes';
 import { RequireAuth, RequireAdmin, RequireStaff } from './components/ProtectedRoute';
 import { behaviorAPI } from './api';
 import { getPrivacyPreferences, PRIVACY_EVENT } from './privacy';
@@ -117,6 +119,7 @@ export function AppContent({ initialProducts = [], initialFaqs = [], initialArti
                     </RequireAuth>
                   }
                 />
+                <Route path="/account/quotes" element={<RequireAuth><MyQuotes /></RequireAuth>} />
                 <Route
                   path="/admin"
                   element={
@@ -130,6 +133,7 @@ export function AppContent({ initialProducts = [], initialFaqs = [], initialArti
                 <Route path="/admin/articles" element={<RequireAdmin><AdminArticles /></RequireAdmin>} />
                 <Route path="/admin/faqs" element={<RequireAdmin><AdminFaqs /></RequireAdmin>} />
                 <Route path="/admin/privacy" element={<RequireAdmin><AdminPrivacyRequests /></RequireAdmin>} />
+                <Route path="/admin/quotes" element={<RequireAdmin><AdminQuotes /></RequireAdmin>} />
                 <Route path="/support/inbox" element={<RequireStaff><SupportInbox /></RequireStaff>} />
                 <Route path="/404" element={<NotFound />} />
                 <Route path="*" element={<NotFound />} />

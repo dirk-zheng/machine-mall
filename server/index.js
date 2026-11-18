@@ -18,6 +18,7 @@ const quoteRoutes = require('./routes/quotes');
 const faqRoutes = require('./routes/faqs');
 const articleRoutes = require('./routes/articles');
 const privacyRoutes = require('./routes/privacy');
+const paymentRoutes = require('./routes/payments');
 
 const app = express();
 app.disable('x-powered-by');
@@ -33,6 +34,8 @@ assertProductionSecurityConfig();
 app.set('trust proxy', process.env.TRUST_PROXY || 'loopback');
 app.use(securityHeaders);
 app.use(cors(corsOptions()));
+// Stripe signature verification requires the exact raw request body.
+app.use('/api/payments', paymentRoutes);
 //解析JSON格式的请求体
 app.use(express.json({ limit: '64kb' }));
 //解析URL编码格式的请求体

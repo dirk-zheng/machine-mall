@@ -33,3 +33,11 @@ npm run build
 ```
 
 Ubuntu 部署说明见 [DEPLOY-UBUNTU.md](./DEPLOY-UBUNTU.md)。
+
+## 报价与支付
+
+- 管理员工作台：`/admin/quotes`
+- 客户报价中心：`/account/quotes`
+- Stripe Webhook：`/api/payments/stripe/webhook`
+
+在 `server/.env` 配置 `STRIPE_SECRET_KEY` 和 `STRIPE_WEBHOOK_SECRET` 后，可通过 Stripe 托管发票收取银行卡或美国 ACH 定金与尾款。Webhook 至少订阅 `invoice.paid`、`invoice.payment_succeeded`、`invoice.payment_failed` 和 `invoice.voided`。

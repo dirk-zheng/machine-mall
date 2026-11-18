@@ -10,6 +10,8 @@ let lastError = null;
 const TABLES = {
   users: { table: 'users', key: 'visitor_id', data: 'user_data' },
   quotes: { table: 'quotes', key: 'quote_id', data: 'quote_data' },
+  payments: { table: 'payments', key: 'payment_id', data: 'payment_data' },
+  paymentEvents: { table: 'payment_events', key: 'event_id', data: 'event_data' },
   rfqAssortments: { table: 'rfq_assortments', key: 'visitor_id', data: 'assortment_data' },
   imRooms: { table: 'im_rooms', key: 'room_id', data: 'room_data' },
   imMessages: { table: 'im_messages', key: 'message_id', data: 'message_data', extra: 'room_id' },
@@ -80,6 +82,7 @@ async function initializeDatabase() {
   mysql = require('mysql2/promise');
   pool = mysql.createPool(config());
   await pool.query('SELECT 1');
+  await ensureCommerceTables();
   for (const [name, definition] of Object.entries(TABLES)) {
     const [rows] = await pool.query(`SELECT \`${definition.key}\` AS record_key, \`${definition.data}\` AS record_data FROM \`${definition.table}\``);
     cache[name].clear();
@@ -87,6 +90,28 @@ async function initializeDatabase() {
   }
   ready = true;
   lastError = null;
+}
+
+async function ensureCommerceTables() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS payments (
+    payment_id VARCHAR(64) NOT NULL,
+    payment_data JSON NOT NULL,
+    quote_id VARCHAR(64) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(payment_data, '$.quoteId'))) STORED,
+    payment_type VARCHAR(32) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(payment_data, '$.type'))) STORED,
+    status VARCHAR(32) GENERATED ALWAYS AS (JSON_UNQUOTE(JSON_EXTRACT(payment_data, '$.status'))) STORED,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (payment_id),
+    KEY idx_payments_quote (quote_id),
+    KEY idx_payments_status (status),
+    KEY idx_payments_type (payment_type)
+  ) ENGINE=InnoDB`);
+  await pool.query(`CREATE TABLE IF NOT EXISTS payment_events (
+    event_id VARCHAR(255) NOT NULL,
+    event_data JSON NOT NULL,
+    created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (event_id)
+  ) ENGINE=InnoDB`);
 }
 
 function list(name) {

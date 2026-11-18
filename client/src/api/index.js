@@ -6,6 +6,22 @@
 
 import wsClient from './ws';
 
+async function authenticatedFetch(url, options = {}) {
+  let token = '';
+  try { token = JSON.parse(localStorage.getItem('mall_user') || '{}').token || ''; } catch { /* noop */ }
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.message || `Request failed with HTTP ${response.status}`);
+  return result.data;
+}
+
 // ─── 认证 API ─────────────────────────────────────
 
 export const authAPI = {
@@ -118,6 +134,12 @@ export const quoteAPI = {
             //处理回调函数逻辑
             return wsClient.send('quote.submit', request);
           },
+  getMine: () => authenticatedFetch('/api/quotes/mine'),
+  getAdmin: () => authenticatedFetch('/api/quotes/admin'),
+  getPayments: () => authenticatedFetch('/api/quotes/admin/payments'),
+  formalize: (id, payload) => authenticatedFetch(`/api/quotes/${id}/formalize`, { method: 'POST', body: JSON.stringify(payload) }),
+  accept: (id) => authenticatedFetch(`/api/quotes/${id}/accept`, { method: 'POST', body: JSON.stringify({ acceptedTerms: true }) }),
+  createBalanceInvoice: (id) => authenticatedFetch(`/api/quotes/${id}/balance-invoice`, { method: 'POST', body: '{}' }),
 };
 
 // ─── 客服 API ─────────────────────────────────────

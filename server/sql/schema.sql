@@ -64,6 +64,30 @@ CREATE TABLE IF NOT EXISTS `quotes` (
   KEY `idx_quotes_status` (`status`)
 ) ENGINE=InnoDB;
 
+CREATE TABLE IF NOT EXISTS `payments` (
+  `payment_id` VARCHAR(64) NOT NULL,
+  `payment_data` JSON NOT NULL,
+  `quote_id` VARCHAR(64) GENERATED ALWAYS AS
+    (JSON_UNQUOTE(JSON_EXTRACT(`payment_data`, '$.quoteId'))) STORED,
+  `payment_type` VARCHAR(32) GENERATED ALWAYS AS
+    (JSON_UNQUOTE(JSON_EXTRACT(`payment_data`, '$.type'))) STORED,
+  `status` VARCHAR(32) GENERATED ALWAYS AS
+    (JSON_UNQUOTE(JSON_EXTRACT(`payment_data`, '$.status'))) STORED,
+  `created_at` TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`payment_id`),
+  KEY `idx_payments_quote` (`quote_id`),
+  KEY `idx_payments_status` (`status`),
+  KEY `idx_payments_type` (`payment_type`)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS `payment_events` (
+  `event_id` VARCHAR(255) NOT NULL,
+  `event_data` JSON NOT NULL,
+  `created_at` TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`event_id`)
+) ENGINE=InnoDB;
+
 CREATE TABLE IF NOT EXISTS `im_rooms` (
   `room_id` VARCHAR(64) NOT NULL,
   `room_data` JSON NOT NULL,

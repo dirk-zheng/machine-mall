@@ -214,6 +214,10 @@ LARK_NOTIFICATIONS_ENABLED=false
 LARK_WEBHOOK_URL=
 LARK_WEBHOOK_SECRET=
 LARK_REQUEST_TIMEOUT_MS=8000
+
+STRIPE_SECRET_KEY=sk_live_替换为生产密钥
+STRIPE_WEBHOOK_SECRET=whsec_替换为Webhook签名密钥
+STRIPE_CURRENCY=usd
 ```
 
 生成 JWT 密钥：
@@ -237,7 +241,8 @@ sudo chmod 600 /var/www/vendora/server/.env
 - `JWT_SECRET` 必须至少 32 个字符。
 - `ADMIN_PASSWORD` 必须使用独立强密码，不要沿用示例值。
 - 不使用 Lark 通知时，应设置 `LARK_NOTIFICATIONS_ENABLED=false`。
-- `npm run check:launch` 当前仍会要求 Lark Webhook；未启用 Lark 时以服务启动日志和 `/api/health` 为准。
+- 在 Stripe 后台将生产 Webhook 指向 `https://你的域名/api/payments/stripe/webhook`，至少订阅 `invoice.paid`、`invoice.payment_succeeded`、`invoice.payment_failed` 和 `invoice.voided`。
+- `npm run check:launch` 会检查 Stripe 与 Lark 的生产配置；未启用 Lark 时需根据实际通知策略调整上线检查。
 
 ## 6. JSON 数据目录权限
 

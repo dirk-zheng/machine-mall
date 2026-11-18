@@ -2,6 +2,9 @@ const express = require('express');
 const { v4: uuidv4 } = require('uuid');
 const { notifyQuoteInquiry } = require('../services/larkNotifications');
 const db = require('../database');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
+const { createInvoiceForQuote } = require('../services/commerce');
+const stripe = require('../services/stripePayments');
 
 const router = express.Router();
 const recentSubmissions = new Map();
@@ -61,6 +64,156 @@ router.post('/public', async (req, res) => {
   } catch (error) {
     console.error('Public quote error:', error);
     res.status(500).json({ code: 500, message: 'Unable to save the inquiry.' });
+  }
+});
+
+function normalizedAccount(value) {
+  return String(value || '').trim().toLowerCase();
+}
+
+function customerOwnsQuote(quote, user) {
+  const account = normalizedAccount(user?.account);
+  return Boolean(account) && [quote.account, quote.customer?.email, quote.customer?.account]
+    .some((value) => normalizedAccount(value) === account);
+}
+
+function publicPayment(payment) {
+  if (!payment) return null;
+  return {
+    id: payment.id,
+    type: payment.type,
+    amount: payment.amount,
+    currency: payment.currency,
+    status: payment.status,
+    hostedInvoiceUrl: payment.hostedInvoiceUrl,
+    invoicePdf: payment.invoicePdf,
+    paidAt: payment.paidAt,
+    error: payment.status === 'configuration_required' ? payment.error : undefined,
+  };
+}
+
+function withPayments(quote) {
+  const payments = db.list('payments').filter((payment) => payment.quoteId === quote.id).map(publicPayment);
+  return { ...quote, payments };
+}
+
+router.get('/mine', authenticateToken, (req, res) => {
+  const quotes = db.list('quotes')
+    .filter((quote) => customerOwnsQuote(quote, req.user))
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt))
+    .map(withPayments);
+  res.json({ code: 200, data: { quotes, stripe: stripe.configuration() } });
+});
+
+router.get('/admin', authenticateToken, requireAdmin, (req, res) => {
+  const quotes = db.list('quotes')
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt))
+    .map(withPayments);
+  res.json({ code: 200, data: { quotes, stripe: stripe.configuration() } });
+});
+
+router.get('/admin/payments', authenticateToken, requireAdmin, (req, res) => {
+  const payments = db.list('payments')
+    .sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
+  res.json({ code: 200, data: { payments, stripe: stripe.configuration() } });
+});
+
+router.post('/:id/formalize', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const quote = db.get('quotes', req.params.id);
+    if (!quote) return res.status(404).json({ code: 404, message: 'Inquiry not found.' });
+    if (quote.acceptedAt) return res.status(409).json({ code: 409, message: 'An accepted quote cannot be revised. Create a new inquiry for a revised commercial offer.' });
+
+    const currency = clean(req.body.currency || 'usd', 3).toLowerCase();
+    if (!/^[a-z]{3}$/.test(currency)) return res.status(400).json({ code: 400, message: 'Enter a valid three-letter currency.' });
+    const lineItems = Array.isArray(req.body.lineItems) ? req.body.lineItems.map((item) => ({
+      description: clean(item.description, 300),
+      quantity: Number(item.quantity),
+      unitAmount: Number(item.unitAmount),
+    })) : [];
+    if (!lineItems.length || lineItems.some((item) => !item.description || !Number.isInteger(item.quantity) || item.quantity < 1 || !Number.isInteger(item.unitAmount) || item.unitAmount < 0)) {
+      return res.status(400).json({ code: 400, message: 'Each quote line requires a description, positive quantity and non-negative unit amount.' });
+    }
+    const totalAmount = lineItems.reduce((sum, item) => sum + item.quantity * item.unitAmount, 0);
+    const depositAmount = Number(req.body.depositAmount);
+    if (!Number.isInteger(depositAmount) || depositAmount < 1 || depositAmount > totalAmount) {
+      return res.status(400).json({ code: 400, message: 'Deposit amount must be a positive amount no greater than the quote total.' });
+    }
+    const expiresInput = String(req.body.expiresAt || '');
+    const expiresAt = new Date(/^\d{4}-\d{2}-\d{2}$/.test(expiresInput) ? `${expiresInput}T23:59:59.999Z` : expiresInput);
+    if (Number.isNaN(expiresAt.getTime()) || expiresAt <= new Date()) return res.status(400).json({ code: 400, message: 'Quote expiration must be a future date.' });
+    const customerAccount = normalizedAccount(req.body.customerAccount || quote.account || quote.customer?.email || quote.customer?.account);
+    if (!customerAccount.includes('@')) return res.status(400).json({ code: 400, message: 'A customer email account is required.' });
+
+    const now = new Date().toISOString();
+    const versions = Array.isArray(quote.formalVersions) ? quote.formalVersions : [];
+    const formalQuote = {
+      version: versions.length + 1,
+      currency,
+      lineItems,
+      totalAmount,
+      depositAmount,
+      balanceAmount: totalAmount - depositAmount,
+      depositDueDays: Math.max(1, Math.min(90, Number(req.body.depositDueDays) || 7)),
+      balanceDueDays: Math.max(1, Math.min(90, Number(req.body.balanceDueDays) || 7)),
+      expiresAt: expiresAt.toISOString(),
+      terms: clean(req.body.terms, 4000),
+      issuedAt: now,
+      issuedBy: req.user.account,
+    };
+    quote.account = customerAccount;
+    quote.customer = { ...quote.customer, email: quote.customer?.email || customerAccount, account: customerAccount };
+    quote.formalVersions = [...versions, formalQuote];
+    quote.formalQuote = formalQuote;
+    quote.status = 'sent';
+    quote.updatedAt = now;
+    await db.upsert('quotes', quote.id, quote);
+    res.json({ code: 200, data: withPayments(quote) });
+  } catch (error) {
+    console.error('Formal quote error:', error);
+    res.status(500).json({ code: 500, message: 'Unable to create the formal quote.' });
+  }
+});
+
+router.post('/:id/accept', authenticateToken, async (req, res) => {
+  try {
+    const quote = db.get('quotes', req.params.id);
+    if (!quote) return res.status(404).json({ code: 404, message: 'Quote not found.' });
+    if (!customerOwnsQuote(quote, req.user)) return res.status(403).json({ code: 403, message: 'This quote belongs to another account.' });
+    if (!quote.formalQuote) return res.status(400).json({ code: 400, message: 'This inquiry does not have a formal quote yet.' });
+    if (new Date(quote.formalQuote.expiresAt) <= new Date()) return res.status(409).json({ code: 409, message: 'This quote has expired. Ask the sales team for a revised quote.' });
+    if (!quote.acceptedAt) {
+      if (req.body.acceptedTerms !== true) return res.status(400).json({ code: 400, message: 'You must accept the quote and payment terms.' });
+      quote.acceptedAt = new Date().toISOString();
+      quote.acceptedBy = req.user.account;
+      quote.acceptedVersion = quote.formalQuote.version;
+      quote.status = 'accepted';
+      quote.updatedAt = quote.acceptedAt;
+      await db.upsert('quotes', quote.id, quote);
+    }
+    let payment;
+    try {
+      payment = await createInvoiceForQuote(quote, 'deposit', req.user.account);
+    } catch (error) {
+      if (error.status === 503) return res.status(503).json({ code: 503, message: error.message, data: withPayments(db.get('quotes', quote.id)) });
+      throw error;
+    }
+    res.json({ code: 200, data: { quote: withPayments(db.get('quotes', quote.id)), payment: publicPayment(payment) } });
+  } catch (error) {
+    console.error('Quote acceptance error:', error);
+    res.status(error.status || 500).json({ code: error.status || 500, message: error.message || 'Unable to accept the quote.' });
+  }
+});
+
+router.post('/:id/balance-invoice', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const quote = db.get('quotes', req.params.id);
+    if (!quote) return res.status(404).json({ code: 404, message: 'Quote not found.' });
+    const payment = await createInvoiceForQuote(quote, 'balance', req.user.account);
+    res.json({ code: 200, data: { quote: withPayments(db.get('quotes', quote.id)), payment: publicPayment(payment) } });
+  } catch (error) {
+    console.error('Balance invoice error:', error);
+    res.status(error.status || 500).json({ code: error.status || 500, message: error.message || 'Unable to create the balance invoice.' });
   }
 });
 

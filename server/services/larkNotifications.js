@@ -136,6 +136,23 @@ function notifyQuoteInquiry(quote) {
   }));
 }
 
+function notifyPaymentReceived({ quote, payment }) {
+  return sendLarkCard(buildCard({
+    title: `${payment.type === 'deposit' ? 'Deposit' : 'Balance'} payment received · ${quote.reference}`,
+    template: 'green',
+    fields: {
+      Reference: quote.reference,
+      Customer: quote.customer?.name || quote.account,
+      Account: quote.account || quote.customer?.email,
+      'Payment type': payment.type,
+      Amount: `${payment.currency.toUpperCase()} ${(payment.amount / 100).toFixed(2)}`,
+      Status: payment.status,
+      'Stripe invoice': payment.providerInvoiceId,
+      Time: payment.paidAt,
+    },
+  }));
+}
+
 function notifyFirstRobotChat({ user, message, matchedKeyword, timestamp, conversationId }) {
   return sendLarkCard(buildCard({
     title: 'New website support conversation',
@@ -198,6 +215,7 @@ function notifySupportHandoff({ user, conversation, reason, message, timestamp }
 
 module.exports = {
   notifyQuoteInquiry,
+  notifyPaymentReceived,
   notifyFirstRobotChat,
   notifyContactDetailsShared,
   notifySupportHandoff,

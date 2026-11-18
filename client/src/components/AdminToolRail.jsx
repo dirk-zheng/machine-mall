@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BookOpenText, ChevronLeft, ChevronRight, CircleHelp, Construction, Headphones, ShieldCheck, UserCog, UsersRound } from 'lucide-react';
+import { BadgeDollarSign, BookOpenText, ChevronLeft, ChevronRight, CircleHelp, Construction, Headphones, ShieldCheck, UserCog, UsersRound } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 const tools = [
+  { path: '/admin/quotes', label: 'Quotes & payments', icon: BadgeDollarSign },
   { path: '/support/inbox', label: 'Conversation inbox', icon: Headphones },
   { path: '/admin/users', label: 'User lookup', icon: UsersRound },
   { path: '/admin/roles', label: 'Member roles', icon: UserCog },
