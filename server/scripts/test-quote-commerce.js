@@ -16,7 +16,7 @@ process.env.STRIPE_SECRET_KEY = sandbox ? stripeKey : 'sk_test_local_quote_test'
 process.env.STRIPE_WEBHOOK_SECRET = webhookSecret;
 process.env.JWT_SECRET = 'local-quote-tests-isolated-session-signing-key';
 
-const tables = { quotes: new Map(), payments: new Map(), paymentEvents: new Map() };
+const tables = { users: new Map(), quotes: new Map(), payments: new Map(), paymentEvents: new Map(), supportConversations: new Map() };
 const paidNotifications = [];
 let failNextBatch = false;
 const database = {
@@ -88,12 +88,13 @@ async function start(t) {
   app.use('/api/payments', require('../routes/payments'));
   app.use(express.json());
   app.use('/api/quotes', require('../routes/quotes'));
+  app.use('/api/sales', require('../routes/sales'));
   const server = app.listen(0, '127.0.0.1');
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await once(server, 'listening');
   const origin = `http://127.0.0.1:${server.address().port}`;
   const admin = generateToken({ account: 'admin@example.com', role: 'admin' });
-  const tokenFor = (account) => generateToken({ account, role: 'user' });
+  const tokenFor = (account, role = 'user') => generateToken({ account, role });
 
   const request = async (path, { method = 'GET', token, data, signature } = {}) => {
     const headers = { 'Content-Type': 'application/json' };
@@ -126,7 +127,7 @@ async function start(t) {
     return { id, buyer: tokenFor(account), version: formalize.body.data.formalQuote.version };
   };
 
-  return { quoteRequest, emit, setupQuote, admin, tokenFor };
+  return { quoteRequest, request, emit, setupQuote, admin, tokenFor };
 }
 
 function fixtureEvent(paymentId, id, type = 'invoice.paid') {
@@ -259,4 +260,86 @@ test('Voided invoice can be replaced and full deposit marks the quote paid', { s
   database.upsert('payments', replacement, legacyPayment);
   const mine = await quoteRequest('/mine', { token: buyer });
   assert.equal(mine.body.data.quotes[0].status, 'fully_paid');
+});
+
+test('Sales assignment, conversation handoff and private project details', { skip: sandbox }, async (t) => {
+  const { request, quoteRequest, admin, tokenFor } = await start(t);
+  const buyerAccount = 'project-buyer@example.com';
+  const firstAccount = 'first-seller@example.com';
+  const secondAccount = 'second-seller@example.com';
+  for (const [account, role] of [['admin@example.com', 'admin'], [firstAccount, 'seller'], [secondAccount, 'salesperson'], [buyerAccount, 'user']]) {
+    database.upsert('users', account, { account, role, name: account });
+  }
+  const buyer = tokenFor(buyerAccount);
+  const firstSeller = tokenFor(firstAccount, 'seller');
+  const secondSeller = tokenFor(secondAccount, 'salesperson');
+  const sales = (path, options) => request('/api/sales' + path, options);
+  const lead = await quoteRequest('/public', {
+    method: 'POST', data: { name: 'Project Buyer', company: 'Test Company', country: 'US', email: buyerAccount, specifications: 'Confidential machine requirements' },
+  });
+  assert.equal(lead.status, 201);
+  const id = database.list('quotes').find((quote) => quote.reference === lead.body.data.reference).id;
+  const projectPath = `/projects/${id}`;
+  const assign = (token, account) => sales(`/inquiries/${id}/assignment`, { method: 'PATCH', token, data: { account } });
+  const claim = (token, quoteId = id, conversationId) => sales(`/inquiries/${quoteId}/claim`, { method: 'POST', token, data: { conversationId } });
+
+  assert.equal((await sales('/inquiries', {})).status, 401);
+  assert.equal((await sales('/inquiries', { token: buyer })).status, 403);
+  const preview = (await sales('/inquiries', { token: firstSeller })).body.data.find((item) => item.id === id);
+  assert.equal(preview.canClaim, true);
+  assert.equal(preview.canOpen, false);
+  assert.equal(preview.customer, undefined);
+  assert.equal(preview.specifications, undefined);
+  assert.equal((await sales(projectPath, { token: firstSeller })).status, 404);
+
+  const race = await Promise.all([claim(firstSeller), claim(secondSeller)]);
+  assert.deepEqual(race.map((response) => response.status).sort(), [200, 409]);
+  const winner = race[0].status === 200 ? firstSeller : secondSeller;
+  const loser = winner === firstSeller ? secondSeller : firstSeller;
+  assert.equal((await sales(projectPath, { token: winner })).body.data.customer.email, buyerAccount);
+  assert.equal((await sales(projectPath, { token: loser })).status, 404);
+  assert.equal((await assign(winner, secondAccount)).status, 403);
+  assert.equal((await assign(admin, buyerAccount)).status, 400);
+  assert.equal((await assign(admin, firstAccount)).status, 200);
+
+  const conversationId = 'support-conversation-1';
+  database.upsert('supportConversations', conversationId, {
+    id: conversationId, assignedAccount: firstAccount, customerAccount: buyerAccount, status: 'resolved',
+  });
+  assert.equal((await sales(`/inquiries?conversationId=${conversationId}`, { token: secondSeller })).status, 404);
+  const related = await sales(`/inquiries?conversationId=${conversationId}`, { token: firstSeller });
+  assert.equal(related.status, 200);
+  assert.deepEqual(related.body.data.map((project) => project.id), [id]);
+  const linked = await claim(firstSeller, id, conversationId);
+  assert.equal(linked.body.data.conversationId, conversationId);
+
+  const followUp = await sales(`${projectPath}/follow-up`, { method: 'PATCH', token: firstSeller, data: {
+    version: linked.body.data.version, nextFollowUpOn: '2027-01-08', note: 'Internal negotiation notes',
+  } });
+  assert.equal(followUp.status, 200);
+  assert.equal(followUp.body.data.followUps[0].note, 'Internal negotiation notes');
+  const mine = await quoteRequest('/mine', { token: buyer });
+  assert.equal(mine.body.data.quotes.find((quote) => quote.id === id).sales, undefined);
+
+  const project = database.get('quotes', id);
+  Object.assign(project, {
+    formalQuote: { version: 1, totalAmount: 500, depositAmount: 500, balanceAmount: 0, currency: 'usd' },
+    acceptedAt: '2026-12-01T00:00:00.000Z',
+    delivery: { stage: 'shipped', trackingNumber: 'TRACK-001' },
+  });
+  database.upsert('quotes', id, project);
+  database.upsert('payments', 'seller-view-payment', {
+    id: 'seller-view-payment', quoteId: id, quoteVersion: 1, type: 'deposit', amount: 500, currency: 'usd', status: 'succeeded',
+  });
+  assert.equal((await assign(admin, secondAccount)).status, 200);
+  assert.equal((await sales(projectPath, { token: firstSeller })).status, 404);
+  const reassigned = (await sales(projectPath, { token: secondSeller })).body.data;
+  assert.equal(reassigned.status, 'fully_paid');
+  assert.equal(reassigned.payments[0].amount, 500);
+  assert.equal(reassigned.delivery.trackingNumber, 'TRACK-001');
+  assert.equal(reassigned.followUps.length, 1);
+  assert.equal(reassigned.conversationId, undefined);
+
+  database.upsert('users', secondAccount, { account: secondAccount, role: 'user' });
+  assert.equal((await sales(projectPath, { token: secondSeller })).status, 403);
 });

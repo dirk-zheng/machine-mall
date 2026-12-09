@@ -920,12 +920,11 @@ function handleSupportQueueList(payload, ws) {
 async function handleSupportClaim(payload, ws) {
   checkAuth(ws);
   checkStaff(ws);
-  const current = supportConversations.getConversation(payload?.conversationId).conversation;
-  if (current.assignedAccount && current.assignedAccount !== ws.user.account && ws.user.role !== 'admin') {
-    throw new Error(`Conversation is already assigned to ${current.assignedName || 'another representative'}`);
-  }
   const createdMessages = [];
-  const updated = await supportConversations.updateConversation(current.id, ({ conversation, appendMessage }) => {
+  const updated = await supportConversations.updateConversation(payload?.conversationId, ({ conversation, appendMessage }) => {
+    if (conversation.assignedAccount && conversation.assignedAccount !== ws.user.account && ws.user.role !== 'admin') {
+      throw new Error(`Conversation is already assigned to ${conversation.assignedName || 'another representative'}`);
+    }
     conversation.status = 'human_active';
     conversation.botEnabled = false;
     conversation.assignedAccount = ws.user.account;

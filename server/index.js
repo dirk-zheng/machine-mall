@@ -15,6 +15,7 @@ const authRoutes = require('./routes/auth');
 const productRoutes = require('./routes/products');
 const supportRoutes = require('./routes/support');
 const quoteRoutes = require('./routes/quotes');
+const salesRoutes = require('./routes/sales');
 const faqRoutes = require('./routes/faqs');
 const articleRoutes = require('./routes/articles');
 const privacyRoutes = require('./routes/privacy');
@@ -59,6 +60,7 @@ app.use('/api/products', productRoutes);  // Product management
 app.use('/api/support', rateLimit({ windowMs: 60 * 1000, max: 60 }), supportRoutes); // Custom vending support
 //挂载公开询价相关接口路由
 app.use('/api/quotes', rateLimit({ windowMs: 15 * 60 * 1000, max: 20 }), quoteRoutes); // Public and private quote intake
+app.use('/api/sales', rateLimit({ windowMs: 60 * 1000, max: 120 }), salesRoutes);
 app.use('/api/privacy', rateLimit({ windowMs: 60 * 60 * 1000, max: 5 }), privacyRoutes);
 //挂载公开FAQ内容接口路由
 app.use('/api/faqs', faqRoutes);          // Published FAQ content

@@ -103,11 +103,15 @@ function withPayments(quote) {
   return { ...quote, status: getPaymentStatus(quote, payments), payments: payments.map(publicPayment) };
 }
 
+function withCustomerPayments({ sales, ...quote }) {
+  return withPayments(quote);
+}
+
 router.get('/mine', authenticateToken, (req, res) => {
   const quotes = db.list('quotes')
     .filter((quote) => customerOwnsQuote(quote, req.user))
     .sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt))
-    .map(withPayments);
+    .map(withCustomerPayments);
   res.json({ code: 200, data: { quotes, stripe: stripe.configuration() } });
 });
 
@@ -203,10 +207,12 @@ router.post('/:id/accept', authenticateToken, updateQuote(async (req, res) => {
     try {
       payment = await createInvoiceForQuote(quote, 'deposit', req.user.account);
     } catch (error) {
-      if (error.status === 503) return res.status(503).json({ code: 503, message: error.message, data: withPayments(db.get('quotes', quote.id)) });
+      if (error.status === 503) {
+        return res.status(503).json({ code: 503, message: error.message, data: withCustomerPayments(db.get('quotes', quote.id)) });
+      }
       throw error;
     }
-    res.json({ code: 200, data: { quote: withPayments(db.get('quotes', quote.id)), payment: publicPayment(payment) } });
+    res.json({ code: 200, data: { quote: withCustomerPayments(db.get('quotes', quote.id)), payment: publicPayment(payment) } });
   } catch (error) {
     console.error('Quote acceptance error:', error);
     res.status(error.status || 500).json({ code: error.status || 500, message: error.message || 'Unable to accept the quote.' });

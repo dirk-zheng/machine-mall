@@ -88,7 +88,7 @@ export default function SupportWidget() {
 
   if (isStaff) {
     return (
-      <Link to="/support/inbox" className="fixed bottom-6 right-6 z-50 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-primary to-secondary text-white shadow-lg shadow-primary/30 transition-transform hover:scale-110" title="Vending inquiry inbox" aria-label="Vending inquiry inbox">
+      <Link to={user.role === 'admin' ? '/support/inbox' : '/seller/inbox'} className="fixed bottom-6 right-6 z-50 flex h-16 w-16 items-center justify-center rounded-full bg-gradient-to-br from-primary to-secondary text-white shadow-lg shadow-primary/30 transition-transform hover:scale-110" title="Vending inquiry inbox" aria-label="Vending inquiry inbox">
         {showDot && <span className="absolute -right-1 -top-1 flex min-h-[20px] min-w-[20px] items-center justify-center rounded-full border-[3px] border-white bg-red-500 px-1 text-[10px] font-bold text-white">{unreadCount > 99 ? '99+' : unreadCount || ''}</span>}
         <MessageCircle size={30} />
       </Link>

@@ -145,6 +145,20 @@ export const quoteAPI = {
 
 // ─── 客服 API ─────────────────────────────────────
 
+export const salesAPI = {
+  getInquiries: (conversationId) => authenticatedFetch(`/api/sales/inquiries${conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : ''}`),
+  getProject: (id) => authenticatedFetch(`/api/sales/projects/${encodeURIComponent(id)}`),
+  claim: (id, conversationId) => authenticatedFetch(`/api/sales/inquiries/${encodeURIComponent(id)}/claim`, {
+    method: 'POST', body: JSON.stringify({ conversationId: conversationId || undefined }),
+  }),
+  assign: (id, account) => authenticatedFetch(`/api/sales/inquiries/${encodeURIComponent(id)}/assignment`, {
+    method: 'PATCH', body: JSON.stringify({ account }),
+  }),
+  saveFollowUp: (id, data) => authenticatedFetch(`/api/sales/projects/${encodeURIComponent(id)}/follow-up`, {
+    method: 'PATCH', body: JSON.stringify(data),
+  }),
+};
+
 export const supportAPI = {
   chat: (message) =>
     {
