@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('../config/env');
 
 const failures = [];
 const required = (name, label = name) => {

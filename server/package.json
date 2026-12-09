@@ -10,7 +10,9 @@
     "db:install": "node scripts/install-schema.js",
     "db:migrate-users": "node scripts/migrate-user-json-to-mysql.js",
     "db:consolidate-visitor-identity": "node scripts/consolidate-visitor-identity.js",
-    "test:identity-support": "node scripts/test-identity-support-flow.js"
+    "test:identity-support": "node scripts/test-identity-support-flow.js",
+    "test:quote-commerce": "node scripts/test-quote-commerce.js",
+    "test:stripe-sandbox": "node scripts/test-quote-commerce.js --stripe-sandbox"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

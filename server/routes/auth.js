@@ -2,6 +2,7 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { generateToken, authenticateToken, requireAdmin } = require('../middleware/auth');
 const db = require('../database');
+const { linkPublicQuoteToAccount } = require('../services/commerce');
 
 const router = express.Router();
 function readUsers() {
@@ -103,13 +104,7 @@ router.post('/register', async (req, res) => {
     await db.bindVisitorToUser(visitorId, newUser);
 
     if (quoteReference && normalizedAccount.includes('@')) {
-      const quotes = db.list('quotes');
-      const quote = quotes.find((item) => item.reference === quoteReference && item.customer?.email?.toLowerCase() === normalizedAccount);
-      if (quote) {
-        quote.account = newUser.account;
-        quote.accountLinkedAt = new Date().toISOString();
-        await db.upsert('quotes', quote.id, quote);
-      }
+      await linkPublicQuoteToAccount(quoteReference, normalizedAccount);
     }
 
     const token = generateToken(newUser);

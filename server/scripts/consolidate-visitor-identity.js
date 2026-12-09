@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('../config/env');
 const mysql = require('mysql2/promise');
 
 async function tableExists(connection, tableName) {

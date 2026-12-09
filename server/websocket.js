@@ -15,6 +15,7 @@ const {
 } = require('./services/larkNotifications');
 const supportConversations = require('./services/supportConversations');
 const db = require('./database');
+const { linkPublicQuoteToAccount } = require('./services/commerce');
 
 // ─── Data Paths ──────────────────────────────────
 const PRODUCTS_FILE = path.join(__dirname, 'data', 'products.json');
@@ -51,16 +52,6 @@ function writeUsers(users) {
     ...user,
     account: user.account,
   })));
-}
-
-//读取询价数据列表
-function readQuotes() {
-  return db.list('quotes');
-}
-
-//将询价数据列表写入本地文件
-function writeQuotes(quotes) {
-  return Promise.all(quotes.map((quote) => db.upsert('quotes', quote.id, quote)));
 }
 
 //从指定文件读取数组类型的内容数据
@@ -317,13 +308,7 @@ async function handleRegister(payload, ws) {
   await db.bindVisitorToUser(ws.visitorId, newUser);
 
   if (quoteReference && normalizedAccount.includes('@')) {
-    const quotes = readQuotes();
-    const quote = quotes.find((item) => item.reference === quoteReference && item.customer?.email?.toLowerCase() === normalizedAccount);
-    if (quote) {
-      quote.account = newUser.account;
-      quote.accountLinkedAt = new Date().toISOString();
-      await writeQuotes(quotes);
-    }
+    await linkPublicQuoteToAccount(quoteReference, normalizedAccount);
   }
 
   const token = generateToken(newUser);
@@ -617,9 +602,7 @@ async function handleQuoteSubmit(payload, ws) {
     createdAt: now.toISOString()
   };
 
-  const quotes = readQuotes();
-  quotes.push(quote);
-  await writeQuotes(quotes);
+  await db.upsert('quotes', quote.id, quote);
   rfqAssortmentStore[ws.visitorId] = [];
   await saveUserRfqAssortment(ws.visitorId);
   await recordWsEvent(ws, { eventType: 'quote.submitted', entityType: 'quote', entityId: quote.id, data: { reference } });

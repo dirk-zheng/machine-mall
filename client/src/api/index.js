@@ -138,8 +138,9 @@ export const quoteAPI = {
   getAdmin: () => authenticatedFetch('/api/quotes/admin'),
   getPayments: () => authenticatedFetch('/api/quotes/admin/payments'),
   formalize: (id, payload) => authenticatedFetch(`/api/quotes/${id}/formalize`, { method: 'POST', body: JSON.stringify(payload) }),
-  accept: (id) => authenticatedFetch(`/api/quotes/${id}/accept`, { method: 'POST', body: JSON.stringify({ acceptedTerms: true }) }),
+  accept: (id, version) => authenticatedFetch(`/api/quotes/${id}/accept`, { method: 'POST', body: JSON.stringify({ version, acceptedTerms: true }) }),
   createBalanceInvoice: (id) => authenticatedFetch(`/api/quotes/${id}/balance-invoice`, { method: 'POST', body: '{}' }),
+  updateDelivery: (id, payload) => authenticatedFetch(`/api/quotes/${id}/delivery`, { method: 'PATCH', body: JSON.stringify(payload) }),
 };
 
 // ─── 客服 API ─────────────────────────────────────

@@ -3,11 +3,16 @@ const { v4: uuidv4 } = require('uuid');
 const { notifyQuoteInquiry } = require('../services/larkNotifications');
 const db = require('../database');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
-const { createInvoiceForQuote } = require('../services/commerce');
+const { createInvoiceForQuote, getPaymentStatus, getQuotePayments, withQuoteUpdate } = require('../services/commerce');
 const stripe = require('../services/stripePayments');
 
 const router = express.Router();
 const recentSubmissions = new Map();
+const deliveryStages = ['production', 'inspection', 'ready_to_ship', 'shipped', 'delivered', 'after_sales'];
+
+function updateQuote(handler) {
+  return (req, res, next) => withQuoteUpdate(req.params.id, () => handler(req, res)).catch(next);
+}
 
 //清理并限制公开询价字段的文本长度
 function clean(value, max = 500) {
@@ -73,6 +78,7 @@ function normalizedAccount(value) {
 
 function customerOwnsQuote(quote, user) {
   const account = normalizedAccount(user?.account);
+  if (quote.formalQuote && quote.account) return account === normalizedAccount(quote.account);
   return Boolean(account) && [quote.account, quote.customer?.email, quote.customer?.account]
     .some((value) => normalizedAccount(value) === account);
 }
@@ -93,8 +99,8 @@ function publicPayment(payment) {
 }
 
 function withPayments(quote) {
-  const payments = db.list('payments').filter((payment) => payment.quoteId === quote.id).map(publicPayment);
-  return { ...quote, payments };
+  const payments = getQuotePayments(quote);
+  return { ...quote, status: getPaymentStatus(quote, payments), payments: payments.map(publicPayment) };
 }
 
 router.get('/mine', authenticateToken, (req, res) => {
@@ -114,11 +120,12 @@ router.get('/admin', authenticateToken, requireAdmin, (req, res) => {
 
 router.get('/admin/payments', authenticateToken, requireAdmin, (req, res) => {
   const payments = db.list('payments')
+    .map((payment) => payment.paidAt ? { ...payment, status: 'succeeded' } : payment)
     .sort((a, b) => new Date(b.updatedAt || b.createdAt) - new Date(a.updatedAt || a.createdAt));
   res.json({ code: 200, data: { payments, stripe: stripe.configuration() } });
 });
 
-router.post('/:id/formalize', authenticateToken, requireAdmin, async (req, res) => {
+router.post('/:id/formalize', authenticateToken, requireAdmin, updateQuote(async (req, res) => {
   try {
     const quote = db.get('quotes', req.params.id);
     if (!quote) return res.status(404).json({ code: 404, message: 'Inquiry not found.' });
@@ -131,12 +138,12 @@ router.post('/:id/formalize', authenticateToken, requireAdmin, async (req, res) 
       quantity: Number(item.quantity),
       unitAmount: Number(item.unitAmount),
     })) : [];
-    if (!lineItems.length || lineItems.some((item) => !item.description || !Number.isInteger(item.quantity) || item.quantity < 1 || !Number.isInteger(item.unitAmount) || item.unitAmount < 0)) {
+    if (!lineItems.length || lineItems.some((item) => !item.description || !Number.isSafeInteger(item.quantity) || item.quantity < 1 || !Number.isSafeInteger(item.unitAmount) || item.unitAmount < 0)) {
       return res.status(400).json({ code: 400, message: 'Each quote line requires a description, positive quantity and non-negative unit amount.' });
     }
     const totalAmount = lineItems.reduce((sum, item) => sum + item.quantity * item.unitAmount, 0);
     const depositAmount = Number(req.body.depositAmount);
-    if (!Number.isInteger(depositAmount) || depositAmount < 1 || depositAmount > totalAmount) {
+    if (!Number.isSafeInteger(totalAmount) || !Number.isSafeInteger(depositAmount) || depositAmount < 1 || depositAmount > totalAmount) {
       return res.status(400).json({ code: 400, message: 'Deposit amount must be a positive amount no greater than the quote total.' });
     }
     const expiresInput = String(req.body.expiresAt || '');
@@ -173,17 +180,18 @@ router.post('/:id/formalize', authenticateToken, requireAdmin, async (req, res) 
     console.error('Formal quote error:', error);
     res.status(500).json({ code: 500, message: 'Unable to create the formal quote.' });
   }
-});
+}));
 
-router.post('/:id/accept', authenticateToken, async (req, res) => {
+router.post('/:id/accept', authenticateToken, updateQuote(async (req, res) => {
   try {
     const quote = db.get('quotes', req.params.id);
     if (!quote) return res.status(404).json({ code: 404, message: 'Quote not found.' });
     if (!customerOwnsQuote(quote, req.user)) return res.status(403).json({ code: 403, message: 'This quote belongs to another account.' });
     if (!quote.formalQuote) return res.status(400).json({ code: 400, message: 'This inquiry does not have a formal quote yet.' });
-    if (new Date(quote.formalQuote.expiresAt) <= new Date()) return res.status(409).json({ code: 409, message: 'This quote has expired. Ask the sales team for a revised quote.' });
     if (!quote.acceptedAt) {
+      if (new Date(quote.formalQuote.expiresAt) <= new Date()) return res.status(409).json({ code: 409, message: 'This quote has expired. Ask the sales team for a revised quote.' });
       if (req.body.acceptedTerms !== true) return res.status(400).json({ code: 400, message: 'You must accept the quote and payment terms.' });
+      if (req.body.version !== quote.formalQuote.version) return res.status(409).json({ code: 409, message: 'The quote changed. Refresh and review the current version before accepting.' });
       quote.acceptedAt = new Date().toISOString();
       quote.acceptedBy = req.user.account;
       quote.acceptedVersion = quote.formalQuote.version;
@@ -203,9 +211,9 @@ router.post('/:id/accept', authenticateToken, async (req, res) => {
     console.error('Quote acceptance error:', error);
     res.status(error.status || 500).json({ code: error.status || 500, message: error.message || 'Unable to accept the quote.' });
   }
-});
+}));
 
-router.post('/:id/balance-invoice', authenticateToken, requireAdmin, async (req, res) => {
+router.post('/:id/balance-invoice', authenticateToken, requireAdmin, updateQuote(async (req, res) => {
   try {
     const quote = db.get('quotes', req.params.id);
     if (!quote) return res.status(404).json({ code: 404, message: 'Quote not found.' });
@@ -215,6 +223,50 @@ router.post('/:id/balance-invoice', authenticateToken, requireAdmin, async (req,
     console.error('Balance invoice error:', error);
     res.status(error.status || 500).json({ code: error.status || 500, message: error.message || 'Unable to create the balance invoice.' });
   }
-});
+}));
+
+router.patch('/:id/delivery', authenticateToken, requireAdmin, updateQuote(async (req, res) => {
+  const quote = db.get('quotes', req.params.id);
+  if (!quote) return res.status(404).json({ code: 404, message: 'Inquiry not found.' });
+
+  const status = getPaymentStatus(quote, getQuotePayments(quote));
+  if (!['deposit_paid', 'balance_due', 'fully_paid'].includes(status)) {
+    return res.status(409).json({ code: 409, message: 'Delivery updates can begin after the deposit is paid.' });
+  }
+
+  const previous = quote.delivery;
+  const { stage } = req.body;
+  if (req.body.updatedAt !== (previous?.updatedAt ?? null)) {
+    return res.status(409).json({ code: 409, message: 'Delivery details changed. Refresh the quote before updating them.' });
+  }
+  const currentIndex = deliveryStages.indexOf(previous?.stage);
+  const nextIndex = deliveryStages.indexOf(stage);
+  if (nextIndex < 0 || nextIndex < currentIndex || nextIndex > currentIndex + 1) {
+    return res.status(400).json({ code: 400, message: 'Select the current or next delivery stage.' });
+  }
+  const expectedDelivery = String(req.body.expectedDelivery ?? '').trim();
+  if (expectedDelivery) {
+    const date = new Date(expectedDelivery);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expectedDelivery) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== expectedDelivery) {
+      return res.status(400).json({ code: 400, message: 'Enter a valid estimated delivery date.' });
+    }
+  }
+
+  const now = new Date().toISOString();
+  const milestones = [...(previous?.milestones || [])];
+  if (stage !== previous?.stage) milestones.push({ stage, reachedAt: now });
+  quote.delivery = {
+    stage,
+    milestones,
+    expectedDelivery,
+    carrier: clean(req.body.carrier, 100),
+    trackingNumber: clean(req.body.trackingNumber, 100),
+    customerNote: clean(req.body.customerNote, 1000),
+    updatedAt: now,
+  };
+  quote.updatedAt = now;
+  await db.upsert('quotes', quote.id, quote);
+  res.json({ code: 200, data: withPayments(quote) });
+}));
 
 module.exports = router;

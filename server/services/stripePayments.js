@@ -60,41 +60,55 @@ async function ensureCustomer(quote) {
   return customer.id;
 }
 
-async function createHostedInvoice({ quote, payment, description, dueDays = 7 }) {
-  const customerId = await ensureCustomer(quote);
-  const invoice = await stripeRequest('POST', '/invoices', {
-    customer: customerId,
-    collection_method: 'send_invoice',
-    days_until_due: Math.max(1, Math.min(90, Number(dueDays) || 7)),
-    auto_advance: 'false',
-    'payment_settings[payment_method_types][0]': 'card',
-    'payment_settings[payment_method_types][1]': 'us_bank_account',
-    'metadata[quote_id]': quote.id,
-    'metadata[quote_reference]': quote.reference,
-    'metadata[payment_id]': payment.id,
-    'metadata[payment_type]': payment.type,
-    description,
-    footer: 'Payment is subject to the accepted Vendora quotation and terms.',
-  }, `invoice:${payment.id}`);
+async function createHostedInvoice({ quote, payment, description, dueDays = 7, onInvoiceCreated }) {
+  const customerId = payment.providerCustomerId || await ensureCustomer(quote);
+  let invoice;
+  if (payment.providerInvoiceId) {
+    invoice = await stripeRequest('GET', `/invoices/${payment.providerInvoiceId}`);
+  } else {
+    invoice = await stripeRequest('POST', '/invoices', {
+      customer: customerId,
+      collection_method: 'send_invoice',
+      days_until_due: Math.max(1, Math.min(90, Number(dueDays) || 7)),
+      auto_advance: 'false',
+      'payment_settings[payment_method_types][0]': 'card',
+      'payment_settings[payment_method_types][1]': payment.currency === 'usd' ? 'us_bank_account' : undefined,
+      'metadata[quote_id]': quote.id,
+      'metadata[quote_reference]': quote.reference,
+      'metadata[payment_id]': payment.id,
+      'metadata[payment_type]': payment.type,
+      description,
+      footer: 'Payment is subject to the accepted Vendora quotation and terms.',
+    }, `invoice:${payment.id}`);
+    await onInvoiceCreated(invoice.id, customerId);
+  }
 
-  await stripeRequest('POST', '/invoiceitems', {
-    customer: customerId,
-    invoice: invoice.id,
-    currency: payment.currency,
-    amount: payment.amount,
-    description,
-    'metadata[quote_id]': quote.id,
-    'metadata[payment_id]': payment.id,
-  }, `invoice-item:${payment.id}`);
-
-  await stripeRequest('POST', `/invoices/${invoice.id}/finalize`, { auto_advance: 'false' }, `finalize:${payment.id}`);
-  const sentInvoice = await stripeRequest('POST', `/invoices/${invoice.id}/send`, {}, `send:${payment.id}`);
+  if (invoice.status === 'draft') {
+    const hasItem = invoice.lines?.data.some((line) => line.metadata?.payment_id === payment.id);
+    if (!hasItem) {
+      await stripeRequest('POST', '/invoiceitems', {
+        customer: customerId,
+        invoice: invoice.id,
+        currency: payment.currency,
+        amount: payment.amount,
+        description,
+        'metadata[quote_id]': quote.id,
+        'metadata[payment_id]': payment.id,
+      }, `invoice-item:${payment.id}`);
+    }
+    invoice = await stripeRequest('POST', `/invoices/${invoice.id}/finalize`, { auto_advance: 'false' }, `finalize:${payment.id}`);
+  }
+  if (invoice.status === 'open') {
+    invoice = await stripeRequest('POST', `/invoices/${invoice.id}/send`, {}, `send:${payment.id}`);
+  }
+  if (!['open', 'paid'].includes(invoice.status) || !invoice.hosted_invoice_url) {
+    throw Object.assign(new Error('Stripe did not return a payable invoice.'), { status: 502 });
+  }
   return {
     customerId,
-    invoiceId: sentInvoice.id,
-    hostedInvoiceUrl: sentInvoice.hosted_invoice_url,
-    invoicePdf: sentInvoice.invoice_pdf,
-    stripeStatus: sentInvoice.status,
+    invoiceId: invoice.id,
+    hostedInvoiceUrl: invoice.hosted_invoice_url,
+    invoicePdf: invoice.invoice_pdf,
   };
 }
 
@@ -104,7 +118,7 @@ function verifyWebhook(rawBody, signatureHeader, toleranceSeconds = 300) {
   const parts = String(signatureHeader || '').split(',').map((part) => part.split('='));
   const timestamp = parts.find(([key]) => key === 't')?.[1];
   const signatures = parts.filter(([key]) => key === 'v1').map(([, value]) => value);
-  if (!timestamp || !signatures.length) throw new Error('Invalid Stripe-Signature header');
+  if (!/^\d+$/.test(timestamp || '') || !signatures.length) throw new Error('Invalid Stripe-Signature header');
   if (Math.abs(Date.now() / 1000 - Number(timestamp)) > toleranceSeconds) throw new Error('Webhook timestamp is outside the allowed tolerance');
   const payload = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
   const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
